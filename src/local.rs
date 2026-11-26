@@ -23,7 +23,6 @@ use std::ops::Range;
 use std::os::unix::fs::FileExt;
 #[cfg(target_family = "windows")]
 use std::os::windows::fs::FileExt;
-use std::path::Path as StdPath;
 use std::sync::Arc;
 use std::time::SystemTime;
 use std::{collections::BTreeSet, io};
@@ -2394,8 +2393,8 @@ mod not_wasm_tests {
         for mode in [PutMode::Overwrite, PutMode::Create] {
             let root = TempDir::new().unwrap();
             let dest = root.path().join("object");
-            let (file, src) = new_staged_upload(&dest).unwrap();
-            let mut upload = LocalUpload::new(src.clone(), dest.clone(), file);
+            let (file, src) = new_staged_upload(&dest, true).unwrap();
+            let mut upload = LocalUpload::new(src.clone(), dest.clone(), file, true);
             upload.set_put_mode(mode.clone()).unwrap();
             upload.put_part("first".into()).await.unwrap();
             let state = Arc::clone(&upload.state);
@@ -2420,9 +2419,9 @@ mod not_wasm_tests {
                 .await
                 .unwrap();
             drop(completion);
-            let (file, reused) = new_staged_upload(&dest).unwrap();
+            let (file, reused) = new_staged_upload(&dest, true).unwrap();
             assert_eq!(reused, src);
-            let mut next = LocalUpload::new(reused, dest.clone(), file);
+            let mut next = LocalUpload::new(reused, dest.clone(), file, true);
             next.put_part("second".into()).await.unwrap();
             upload.abort().await.unwrap();
             next.complete().await.unwrap();
