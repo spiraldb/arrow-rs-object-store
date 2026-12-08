@@ -212,6 +212,13 @@ pub enum ClientConfigKey {
     /// Supported keys:
     /// - `read_timeout`
     ReadTimeout,
+    /// How long sent data may go unacknowledged before the connection is closed
+    ///
+    /// Sets `TCP_USER_TIMEOUT` on Linux, Android and Fuchsia; ignored elsewhere.
+    ///
+    /// Supported keys:
+    /// - `tcp_user_timeout`
+    TcpUserTimeout,
     /// Request timeout
     ///
     /// The timeout is applied from when the request starts connecting until the
@@ -248,6 +255,7 @@ impl AsRef<str> for ClientConfigKey {
             Self::ProxyExcludes => "proxy_excludes",
             Self::RandomizeAddresses => "randomize_addresses",
             Self::ReadTimeout => "read_timeout",
+            Self::TcpUserTimeout => "tcp_user_timeout",
             Self::Timeout => "timeout",
             Self::UserAgent => "user_agent",
         }
@@ -277,6 +285,7 @@ impl FromStr for ClientConfigKey {
             "proxy_excludes" => Ok(Self::ProxyExcludes),
             "randomize_addresses" => Ok(Self::RandomizeAddresses),
             "read_timeout" => Ok(Self::ReadTimeout),
+            "tcp_user_timeout" => Ok(Self::TcpUserTimeout),
             "timeout" => Ok(Self::Timeout),
             "user_agent" => Ok(Self::UserAgent),
             _ => Err(super::Error::UnknownConfigurationKey {
@@ -356,6 +365,7 @@ pub struct ClientOptions {
     timeout: Option<ConfigValue<Duration>>,
     connect_timeout: Option<ConfigValue<Duration>>,
     read_timeout: Option<ConfigValue<Duration>>,
+    tcp_user_timeout: Option<ConfigValue<Duration>>,
     pool_idle_timeout: Option<ConfigValue<Duration>>,
     pool_max_idle_per_host: Option<ConfigValue<usize>>,
     http2_keep_alive_interval: Option<ConfigValue<Duration>>,
@@ -394,6 +404,7 @@ impl Default for ClientOptions {
             timeout: Some(Duration::from_secs(30).into()),
             connect_timeout: Some(Duration::from_secs(5).into()),
             read_timeout: None,
+            tcp_user_timeout: None,
             pool_idle_timeout: None,
             pool_max_idle_per_host: None,
             http2_keep_alive_interval: None,
@@ -431,6 +442,9 @@ impl ClientOptions {
             }
             ClientConfigKey::ReadTimeout => {
                 self.read_timeout = Some(ConfigValue::Deferred(value.into()))
+            }
+            ClientConfigKey::TcpUserTimeout => {
+                self.tcp_user_timeout = Some(ConfigValue::Deferred(value.into()))
             }
             ClientConfigKey::DefaultContentType => self.default_content_type = Some(value.into()),
             ClientConfigKey::Http1Only => self.http1_only.parse(value),
@@ -477,6 +491,7 @@ impl ClientOptions {
             ClientConfigKey::NoSystemCertificates => Some(self.no_system_certificates.to_string()),
             ClientConfigKey::ConnectTimeout => self.connect_timeout.as_ref().map(fmt_duration),
             ClientConfigKey::ReadTimeout => self.read_timeout.as_ref().map(fmt_duration),
+            ClientConfigKey::TcpUserTimeout => self.tcp_user_timeout.as_ref().map(fmt_duration),
             ClientConfigKey::DefaultContentType => self.default_content_type.clone(),
             ClientConfigKey::Http1Only => Some(self.http1_only.to_string()),
             ClientConfigKey::Http2KeepAliveInterval => {
@@ -746,6 +761,19 @@ impl ClientOptions {
         self
     }
 
+    /// Set how long sent data may go unacknowledged before the connection is closed
+    ///
+    /// Sets `TCP_USER_TIMEOUT`, so a request on a connection whose peer has silently gone
+    /// away fails after this long rather than waiting for the overall request timeout. The
+    /// clock restarts with every acknowledgement, so slow transfers that make progress and
+    /// waits for a response are unaffected. Applies on Linux, Android and Fuchsia only.
+    ///
+    /// Default is 30 seconds enforced by reqwest
+    pub fn with_tcp_user_timeout(mut self, timeout: Duration) -> Self {
+        self.tcp_user_timeout = Some(ConfigValue::Parsed(timeout));
+        self
+    }
+
     /// Set the pool max idle timeout
     ///
     /// This is the length of time an idle connection will be kept alive
@@ -916,6 +944,11 @@ impl ClientOptions {
 
         if let Some(timeout) = &self.read_timeout {
             builder = builder.read_timeout(timeout.get()?)
+        }
+
+        #[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
+        if let Some(timeout) = &self.tcp_user_timeout {
+            builder = builder.tcp_user_timeout(timeout.get()?)
         }
 
         if let Some(timeout) = &self.pool_idle_timeout {
@@ -1157,6 +1190,7 @@ mod tests {
         let pool_max_idle_per_host = "94".to_string();
         let proxy_url = "https://fake_proxy_url".to_string();
         let read_timeout = "45 seconds".to_string();
+        let tcp_user_timeout = "10 seconds".to_string();
         let timeout = "95 seconds".to_string();
         let user_agent = "object_store:fake_user_agent".to_string();
 
@@ -1188,6 +1222,7 @@ mod tests {
             ("pool_max_idle_per_host", pool_max_idle_per_host.clone()),
             ("proxy_url", proxy_url.clone()),
             ("read_timeout", read_timeout.clone()),
+            ("tcp_user_timeout", tcp_user_timeout.clone()),
             ("timeout", timeout.clone()),
             ("user_agent", user_agent.clone()),
         ]);
@@ -1288,6 +1323,12 @@ mod tests {
                 .get_config_value(&ClientConfigKey::ReadTimeout)
                 .unwrap(),
             read_timeout
+        );
+        assert_eq!(
+            builder
+                .get_config_value(&ClientConfigKey::TcpUserTimeout)
+                .unwrap(),
+            tcp_user_timeout
         );
         assert_eq!(
             builder.get_config_value(&ClientConfigKey::Timeout).unwrap(),
